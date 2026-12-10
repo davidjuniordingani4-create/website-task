@@ -17,35 +17,79 @@ def generate(purpose, prompt, doc=None, pdf=None, validate=None):
     operation = uuid.uuid4().hex
     parts = [{"text": prompt}]
     if pdf:
-        parts.append({"inlineData": {"mimeType": "application/pdf", "data": base64.b64encode(pdf).decode()}})
-    models = [os.getenv("GEMINI_MODEL") or PRIMARY, os.getenv("GEMINI_FALLBACK") or FALLBACK]
+        parts.append(
+            {
+                "inlineData": {
+                    "mimeType": "application/pdf",
+                    "data": base64.b64encode(pdf).decode(),
+                }
+            }
+        )
+    models = [
+        os.getenv("GEMINI_MODEL") or PRIMARY,
+        os.getenv("GEMINI_FALLBACK") or FALLBACK,
+    ]
     for attempt, model in enumerate(models, 1):
         usage, actual, success, detail = {}, None, False, ""
         try:
             if not key:
                 raise ValueError("Missing API key")
-            response = requests.post(BASE + model + ":generateContent", headers={"x-goog-api-key": key},
-                json={"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}},
-                timeout=(8, 50))
+            response = requests.post(
+                BASE + model + ":generateContent",
+                headers={"x-goog-api-key": key},
+                json={
+                    "contents": [{"parts": parts}],
+                    "generationConfig": {"responseMimeType": "application/json"},
+                },
+                timeout=(8, 50),
+            )
             payload = response.json()
             usage = payload.get("usageMetadata", {})
             actual = payload.get("modelVersion")
             response.raise_for_status()
-            result = json.loads("".join(p.get("text", "") for p in payload["candidates"][0]["content"]["parts"] if not p.get("thought")))
+            result = json.loads(
+                "".join(
+                    p.get("text", "")
+                    for p in payload["candidates"][0]["content"]["parts"]
+                    if not p.get("thought")
+                )
+            )
             if validate:
                 validate(result)
             success = True
             return result
-        except (requests.RequestException, ValueError, TypeError, KeyError, IndexError) as error:
+        except (
+            requests.RequestException,
+            ValueError,
+            TypeError,
+            KeyError,
+            IndexError,
+        ) as error:
             detail = type(error).__name__
         finally:
             with connect() as db:
-                db.execute("""INSERT INTO usage(op,doc,purpose,attempt,requested,actual,input,output,success,detail,raw)
-                              VALUES(?,?,?,?,?,?,?,?,?,?,?)""", (operation, doc, purpose, attempt, model, actual,
-                           usage.get("promptTokenCount"), usage.get("candidatesTokenCount"), success, detail, json.dumps(usage)))
+                db.execute(
+                    """INSERT INTO usage(op,doc,purpose,attempt,requested,actual,input,output,success,detail,raw)
+                              VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        operation,
+                        doc,
+                        purpose,
+                        attempt,
+                        model,
+                        actual,
+                        usage.get("promptTokenCount"),
+                        usage.get("candidatesTokenCount"),
+                        success,
+                        detail,
+                        json.dumps(usage),
+                    ),
+                )
         if not key:
             break
-    raise ServiceUnavailable("Gemini is unavailable. Try again later or ask your administrator to check the API configuration.")
+    raise ServiceUnavailable(
+        "Gemini is unavailable. Try again later or ask your administrator to check the API configuration."
+    )
 
 
 def extract(doc, pdf):
@@ -55,10 +99,11 @@ def extract(doc, pdf):
     Extract vendor, date (YYYY-MM-DD), number, amount (total including VAT), vat, currency (ISO code),
     and flags (array of concise warnings). Express credit amounts as positive magnitudes.
     Missing or uncertain fields must be null and flagged. Never guess."""
+
     def validate(data):
         if data["kind"] not in ("Invoice", "Credit note", "Unsupported", "Unreadable"):
             raise ValueError()
         if not isinstance(data.get("flags", []), list):
             raise ValueError()
-    return generate("extraction", prompt, doc, pdf, validate)
 
+    return generate("extraction", prompt, doc, pdf, validate)

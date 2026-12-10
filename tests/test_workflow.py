@@ -1,0 +1,342 @@
+import io
+import os
+import tempfile
+import threading
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from openpyxl import load_workbook
+from pypdf import PdfReader
+from reportlab.pdfgen.canvas import Canvas
+
+# Set isolation before app initialization, including during test collection.
+sandbox = tempfile.TemporaryDirectory()
+os.environ["DATA_DIR"] = sandbox.name + "/db"
+os.environ["HANDOFF_DIR"] = sandbox.name + "/handoff"
+import app as service
+from storage import connect
+
+
+def pdf(text):
+    stream = io.BytesIO()
+    page = Canvas(stream)
+    page.drawString(50, 750, text)
+    page.save()
+    return stream.getvalue()
+
+
+def fake_extract(doc, data):
+    text = PdfReader(io.BytesIO(data)).pages[0].extract_text().strip()
+    if text == "Letter":
+        return {"kind": "Unsupported"}
+    credit = text.startswith("CN")
+    return dict(
+        kind="Credit note" if credit else "Invoice",
+        vendor="Studio",
+        number=text,
+        amount=230 if credit else 1150,
+        vat=30 if credit else 150,
+        date="2026-12-01",
+        currency="ZAR",
+        flags=[],
+    )
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "db"))
+    monkeypatch.setenv("HANDOFF_DIR", str(tmp_path / "users"))
+    service.initialize()
+    monkeypatch.setattr(service.gemini, "extract", fake_extract)
+    client = service.app.test_client()
+    keys = {}
+    logins = {}
+    for line in (tmp_path / "users" / "test-logins.txt").read_text().splitlines():
+        role, email, password = line.split()
+        logins[role] = (email, password)
+        response = client.post("/api/login", json=dict(email=email, password=password))
+        assert response.status_code == 200
+        keys[role] = {"Authorization": "Bearer " + response.json["token"]}
+    return client, keys, logins
+
+
+def test_lifecycle(setup):
+    c, h, _ = setup
+
+    def upload(data, name="source.pdf", role="Viewer"):
+        return c.post(
+            "/api/docs", headers=h[role], data={"file": (io.BytesIO(data), name)}
+        )
+
+    def submit(doc, number, rev, kind="Invoice", **more):
+        return c.post(
+            f"/api/docs/{doc}/submit",
+            headers=h["Viewer"],
+            json=dict(
+                number=number,
+                revision=rev,
+                kind=kind,
+                vendor="Studio",
+                amount=230 if kind == "Credit note" else 1150,
+                vat=30 if kind == "Credit note" else 150,
+                date="2026-12-01",
+                **more,
+            ),
+        )
+
+    def decision(doc, role, rev, action="Approved", comment=""):
+        return c.post(
+            f"/api/docs/{doc}/decision",
+            headers=h[role],
+            json=dict(revision=rev, action=action, comment=comment),
+        )
+
+    assert upload(pdf("Letter")).status_code == 415
+    assert upload(b"garbage").status_code == 422
+    assert upload(b"a" * (service.LIMIT + 1)).status_code == 413
+    assert upload(b"a", "file.txt").status_code == 415
+    data = pdf("OCR mistake")
+    doc = upload(data).json["id"]
+    assert upload(data, "renamed.pdf").status_code == 409
+    path = f"/api/docs/{doc}"
+    assert c.get(path + "/source", headers=h["Finance"]).status_code == 404
+    assert c.get(path + "/source").status_code == 401
+    assert submit(doc, "INV-1", 0).status_code == 200
+    assert decision(doc, "Manager", 1).status_code == 403
+    assert c.get("/api/workspace", headers=h["Reviewer"]).json["documents"][0][
+        "canDecide"
+    ]
+    assert decision(doc, "Reviewer", 1, "Rejected").status_code == 400
+    assert (
+        decision(doc, "Reviewer", 1, "Rejected", "Correct the reference").status_code
+        == 200
+    )
+    assert decision(doc, "Manager", 2).status_code == 403
+    assert submit(doc, "INV-1", 2).status_code == 200
+    with ThreadPoolExecutor(2) as ex:
+        codes = list(
+            ex.map(lambda _: decision(doc, "Reviewer", 3).status_code, range(2))
+        )
+    assert sorted(codes) == [200, 409]
+    with connect() as db:
+        db.execute("UPDATE users SET role='Manager' WHERE role='Reviewer'")
+    assert decision(doc, "Reviewer", 4).status_code == 403
+    assert decision(doc, "Manager", 4).status_code == 200
+    assert decision(doc, "Admin", 5).status_code == 200
+    assert c.get(path, headers=h["Viewer"]).json["status"] == "Approved"
+    assert len(c.get(path, headers=h["Viewer"]).json["history"]) == 6
+    credit = upload(pdf("CN-1")).json["id"]
+    assert submit(credit, "i nV 1", 0, "Credit note").status_code == 409
+    assert submit(credit, "CN-1", 0, "Credit note").status_code == 200
+    assert c.get("/api/export/pdf").status_code == 401
+    r = c.get("/api/reports", headers=h["Viewer"]).json
+    assert (r["amount"], r["vat"]) == (92000, 12000)
+    query = "?from=2026-12-01&to=2026-12-01&vendor=Studio&min=100&max=2000"
+    assert (
+        c.get("/api/reports" + query + "&status=Approved", headers=h["Finance"]).json[
+            "amount"
+        ]
+        == 115000
+    )
+    xlsx = c.get("/api/export/xlsx" + query, headers=h["Finance"])
+    assert tuple(next(load_workbook(io.BytesIO(xlsx.data))["Tax and VAT"].values)) == (
+        "Net spend (R)",
+        "Net VAT (R)",
+        "Excluding VAT (R)",
+    )
+    assert list(load_workbook(io.BytesIO(xlsx.data))["Tax and VAT"].values)[1] == (
+        920,
+        120,
+        800,
+    )
+    pages = PdfReader(
+        io.BytesIO(c.get("/api/export/pdf" + query, headers=h["Viewer"]).data)
+    ).pages
+    assert (
+        "Net spend R 920.00" in pages[0].extract_text()
+        and "Net VAT R 120.00" in pages[0].extract_text()
+    )
+    other = upload(pdf("INV-2")).json["id"]
+    assert submit(other, "INV-2", 0).json["confirm"]
+    assert submit(other, "INV-2", 0, acknowledge=True).status_code == 200
+    assert c.get("/api/admin", headers=h["Viewer"]).status_code == 403
+    service.initialize()
+    assert c.get(path + "/source", headers=h["Viewer"]).data == data
+
+
+def test_all_roles_upload_and_submit(setup):
+    c, headers, _ = setup
+    for role, h in headers.items():
+        doc = c.post(
+            "/api/docs", headers=h, data={"file": (io.BytesIO(pdf(role)), "a.pdf")}
+        ).json["id"]
+        body = dict(
+            kind="Invoice",
+            revision=0,
+            vendor=role,
+            number=role,
+            date="2026-11-01",
+            amount=55,
+            vat=5,
+        )
+        assert (
+            c.post(f"/api/docs/{doc}/submit", headers=h, json=body).status_code == 200
+        )
+        assert (
+            c.post(
+                f"/api/docs/{doc}/decision",
+                headers=h,
+                json={"action": "Approved", "revision": 1},
+            ).status_code
+            == 403
+        )
+
+
+def test_ai_usage_and_outage(setup, monkeypatch):
+    import gemini
+    import requests
+
+    c, h, _ = setup
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+
+    class Result:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "modelVersion": "reported-model",
+                "usageMetadata": {"promptTokenCount": 42, "candidatesTokenCount": 9},
+                "candidates": [
+                    {"content": {"parts": [{"text": '{"insight":"Example"}'}]}}
+                ],
+            }
+
+    attempts = iter([None, Result()])
+
+    def post(*args, **kwargs):
+        response = next(attempts)
+        if response is None:
+            raise requests.Timeout()
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+    assert gemini.generate("insights", "Figures")["insight"] == "Example"
+    rows = c.get("/api/admin", headers=h["Admin"]).json["usage"]
+    assert len(rows) == 2 and rows[0]["op"] == rows[1]["op"]
+    assert (
+        rows[0]["actual"],
+        rows[0]["input"],
+        rows[0]["output"],
+        rows[1]["success"],
+        rows[1]["input"],
+    ) == ("reported-model", 42, 9, 0, None)
+    monkeypatch.delenv("GEMINI_API_KEY")
+    from werkzeug.exceptions import ServiceUnavailable
+
+    with pytest.raises(ServiceUnavailable):
+        gemini.generate("extraction", "PDF", "example")
+
+
+def test_backend_process_restart(setup):
+    import socket
+    import subprocess
+    import sys
+    import time
+    import requests
+
+    c, headers, _ = setup
+    original = pdf("Restart-1")
+    result = c.post(
+        "/api/docs",
+        headers=headers["Viewer"],
+        data={"file": (io.BytesIO(original), "restart.pdf")},
+    )
+    path = "/api/docs/" + result.json["id"] + "/source"
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    for _ in range(2):
+        proc = subprocess.Popen(
+            [sys.executable, str(service.ROOT / "app.py")],
+            env={**os.environ, "PORT": str(port)},
+        )
+        try:
+            url = f"http://127.0.0.1:{port}" + path
+            for attempt in range(80):
+                try:
+                    response = requests.get(url, headers=headers["Viewer"], timeout=1)
+                    break
+                except requests.ConnectionError:
+                    if proc.poll() is not None or attempt == 79:
+                        raise
+                    time.sleep(0.1)
+            assert response.status_code == 200 and response.content == original
+            assert requests.get(url, timeout=2).status_code == 401
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
+def test_browser(setup, tmp_path):
+    from playwright.sync_api import sync_playwright
+    from werkzeug.serving import make_server
+
+    _, _, users = setup
+    server = make_server("127.0.0.1", 0, service.app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    with sync_playwright() as p:
+        chrome = os.getenv("CHROME_PATH")
+        browser = p.chromium.launch(executable_path=chrome)
+        page = browser.new_page(viewport={"width": 1280, "height": 850})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"http://127.0.0.1:{server.server_port}")
+
+        def login(role):
+            email, password = users[role]
+            page.get_by_label("Email address").fill(email)
+            page.get_by_label("Password", exact=True).fill(password)
+            page.get_by_role("button", name="Sign in").click()
+            page.get_by_role("heading", name="Workspace overview").wait_for()
+
+        def logout():
+            page.get_by_role("button", name="Sign out").click()
+            page.get_by_label("Email address").wait_for()
+
+        login("Viewer")
+        for number in ("INV-1", "CN-1"):
+            page.get_by_role("button", name="Upload document").click()
+            page.locator("input[type=file]").set_input_files(
+                {
+                    "name": number + ".pdf",
+                    "mimeType": "application/pdf",
+                    "buffer": pdf(number),
+                }
+            )
+            page.get_by_role("button", name="Extract document").click()
+            page.get_by_role("button", name="Submit to Reviewer").click()
+            page.get_by_text("Round 1", exact=False).first.wait_for()
+            page.get_by_role("button", name="Overview", exact=True).click()
+        logout()
+        for role in ("Reviewer", "Manager", "Finance"):
+            login(role)
+            page.get_by_role("button", name="INV-1", exact=True).first.click()
+            page.get_by_role("button", name="Approve", exact=True).click()
+            page.get_by_text(users[role][0] + " ·", exact=False).last.wait_for()
+            logout()
+        login("Admin")
+        page.get_by_role("button", name="Reports", exact=True).click()
+        page.get_by_role("heading", name="Financial reports").wait_for()
+        for name in ("Excel", "PDF"):
+            with page.expect_download() as download:
+                page.get_by_role("button", name=name + " ↓").click()
+            assert Path(download.value.path()).stat().st_size > 500
+        page.set_viewport_size({"width": 375, "height": 812})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        logout()
+        assert not errors, errors
+        browser.close()
+    server.shutdown()

@@ -44,8 +44,11 @@ def initialize():
             for role in ROLES:
                 email = role.lower() + "@folio.test"
                 password = secrets.token_urlsafe(18)
-                db.execute("INSERT INTO users(email,password,role) VALUES(?,?,?)",
-                           (email, generate_password_hash(password), role))
+                db.execute(
+                    "INSERT INTO users(email,password,role) VALUES(?,?,?)",
+                    (email, generate_password_hash(password), role),
+                )
                 lines.append(f"{role}  {email}  {password}")
-            (directory / "test-logins.txt").write_text("\n".join(lines), encoding="utf-8")
-
+            (directory / "test-logins.txt").write_text(
+                "\n".join(lines), encoding="utf-8"
+            )
