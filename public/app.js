@@ -145,7 +145,7 @@ async function report() {
 }
 async function admin() {
     const a = await api('admin');
-    $('#view').innerHTML = '<h2>Administration</h2><section class="panel"><h3>Workspace members</h3>' + a.users.map(u => '<form class="row member" data-id="' + u.id + '"><b>' + esc(u.email) + '</b>' + select('Role', 'role', roles, u.role) + '<button>Save role</button></form>').join('') + '</section><form class="panel" id="newuser"><h3>Add member</h3>' + field('Email', 'email', '', 'email', 'required') + field('Temporary password', 'password', '', 'password', 'minlength="12" required') + select('Role', 'role', roles, 'Viewer') + '<button>Add member</button></form><section class="panel"><h3>Gemini usage</h3>' + basicTable(['Operation / document', 'Purpose', 'Attempt', 'Model', 'Input', 'Output', 'Result'], a.usage.map(x => [esc(x.op) + '<br>' + esc(x.doc), esc(x.purpose), x.attempt, esc(x.actual || x.requested + ' (requested)'), x.input ?? 'Unknown', x.output ?? 'Unknown', x.success ? 'Success' : 'Failed'])) + '</section>';
+    $('#view').innerHTML = '<h2>Administration</h2><section class="panel"><h3>Workspace members</h3>' + a.users.map(u => '<form class="row member" data-id="' + u.id + '"><b>' + esc(u.email) + '</b>' + select('Role', 'role', roles, u.role) + '<button>Save role</button></form>').join('') + '</section><form class="panel" id="newuser"><h3>Add member</h3>' + field('Email', 'email', '', 'email', 'required') + field('Temporary password', 'password', '', 'password', 'minlength="12" required') + select('Role', 'role', roles, 'Viewer') + '<button>Add member</button></form>';
 }
 document.addEventListener('click', async e => {
     const b = e.target.closest('[data-do]');

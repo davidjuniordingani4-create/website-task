@@ -223,7 +223,9 @@ def test_ai_usage_and_outage(setup, monkeypatch):
 
     monkeypatch.setattr(requests, "post", post)
     assert gemini.generate("insights", "Figures")["insight"] == "Example"
-    rows = c.get("/api/admin", headers=h["Admin"]).json["usage"]
+    assert set(c.get("/api/admin", headers=h["Admin"]).json) == {"users"}
+    with connect() as db:
+        rows = db.execute("SELECT * FROM usage ORDER BY id DESC").fetchall()
     assert len(rows) == 2 and rows[0]["op"] == rows[1]["op"]
     assert (
         rows[0]["actual"],

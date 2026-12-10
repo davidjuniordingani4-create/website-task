@@ -420,10 +420,6 @@ def admin():
                 )
     return jsonify(
         users=[dict(x) for x in g.db.execute("SELECT id,email,role FROM users")],
-        usage=[
-            dict(x)
-            for x in g.db.execute("SELECT * FROM usage ORDER BY id DESC LIMIT 100")
-        ],
     )
 
 

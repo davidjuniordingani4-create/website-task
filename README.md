@@ -41,7 +41,7 @@ Every role can upload, review its own extraction, submit, correct its returned d
 | Reviewer | Decide stage 1 |
 | Manager | Decide stage 2 |
 | Finance | Decide stage 3 |
-| Admin | Decide stage 3, add members, change roles, inspect AI attempts |
+| Admin | Decide stage 3, add members, change roles |
 
 Uploaders cannot approve their own documents. An Admin can add another Reviewer or Manager when a document's uploader holds the only account for that stage. A person who already approved a different stage on the same document remains ineligible for a second stage after role changes or resubmission.
 
@@ -63,7 +63,7 @@ The four report views cover spend by month, vendors, approval status and VAT. Ex
 
 Model IDs are configurable. The account check calls the Google model metadata endpoint for each configured ID and checks for generateContent support. The extraction sends the source PDF only to the server-configured Gemini endpoint. Insight prompts contain grouped financial figures in cents. See [Google's model catalog](https://ai.google.dev/gemini-api/docs/models).
 
-Each provider attempt has an operation ID, document ID for extraction, purpose, ordinal, requested model, reported model version, success flag and provider-reported token counts. The raw usage metadata preserves any additional billing categories. Missing values remain null. A failed attempt is committed independently, including when the document cannot be created. A fallback shares the original operation ID. Admin shows the newest 100 attempts. All attempts remain in the database for cost analysis.
+Each provider attempt has an operation ID, document ID for extraction, purpose, ordinal, requested model, reported model version, success flag and provider-reported token counts. The raw usage metadata preserves any additional billing categories. Missing values remain null. A failed attempt is committed independently, including when the document cannot be created. A fallback shares the original operation ID. Usage records are private to the backend database for cost analysis.
 
 ## Testing
 
