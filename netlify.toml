@@ -1,0 +1,11 @@
+[build]
+  publish = "public"
+  command = "python scripts/netlify_build.py"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    X-Frame-Options = "SAMEORIGIN"
+

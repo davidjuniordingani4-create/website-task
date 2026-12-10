@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: folio-invoice-api
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: waitress-serve --listen=0.0.0.0:$PORT app:app
+    healthCheckPath: /
+    disk:
+      name: folio-private
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATA_DIR
+        value: /var/data/db
+      - key: HANDOFF_DIR
+        value: /var/data/private
+      - key: GEMINI_API_KEY
+        sync: false
