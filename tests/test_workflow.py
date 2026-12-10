@@ -336,6 +336,16 @@ def test_browser(setup, tmp_path):
             with page.expect_download() as download:
                 page.get_by_role("button", name=name + " ↓").click()
             assert Path(download.value.path()).stat().st_size > 500
+        assert page.get_by_role("button", name="Generate insights").count() == 0
+        page.get_by_role("button", name="AI Insights", exact=True).click()
+        page.get_by_role("heading", name="AI Insights", exact=True).wait_for()
+        page.get_by_label("Status", exact=True).select_option("Approved")
+        page.get_by_role("button", name="Apply filters").click()
+        page.route("**/api/insights?**", lambda route: route.fulfill(json={"insight": "Filtered analysis"}))
+        with page.expect_request(lambda req: "/api/insights?" in req.url) as insight_request:
+            page.get_by_role("button", name="Generate insights").click()
+        assert "status=Approved" in insight_request.value.url
+        page.get_by_text("Filtered analysis", exact=True).wait_for()
         page.set_viewport_size({"width": 375, "height": 812})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         logout()

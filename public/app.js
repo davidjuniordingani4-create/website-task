@@ -62,7 +62,7 @@ function field(label, name, value = '', type = 'text', attrs = '') {
 }
 
 function select(label, name, values, current) {
-    return '<label>' + label + '<select name="' + name + '">' + values.map(x => '<option ' + (x === current ? 'selected' : '') + ' value="' + esc(x) + '">' + esc(x || 'All') + '</option>').join('') + '</select></label>'
+    return '<label>' + label + '<select aria-label="' + esc(label) + '" name="' + name + '">' + values.map(x => '<option ' + (x === current ? 'selected' : '') + ' value="' + esc(x) + '">' + esc(x || 'All') + '</option>').join('') + '</select></label>'
 }
 
 function badge(s) {
@@ -89,7 +89,7 @@ async function sync() {
     state = await api('workspace');
     $('#login').hidden = true;
     $('#shell').hidden = false;
-    const links = ['Overview', 'Documents', 'Reports', ...(state.user.role === 'Admin' ? ['Admin'] : []), 'Sign out'];
+    const links = ['Overview', 'Documents', 'Reports', 'AI Insights', ...(state.user.role === 'Admin' ? ['Admin'] : []), 'Sign out'];
     $('nav').innerHTML = links.map(x => btn(x, x === 'Sign out' ? 'logout' : 'page:' + x, page === x ? 'active' : '')).join('');
     $('#identity').innerHTML = '<b>' + esc(state.user.role) + '</b><br><small>' + esc(state.user.email) + '</small>';
     $('#alerts').textContent = 'Inbox · ' + tasks().length;
@@ -102,7 +102,7 @@ async function show(next = page) {
         URL.revokeObjectURL(objectURL);
         objectURL = null
     }
-    if (page === 'Reports') return report();
+    if (page === 'Reports' || page === 'AI Insights') return report();
     if (page === 'Admin') return admin();
     const docs = state.documents;
     if (page === 'Overview') {
@@ -141,7 +141,19 @@ async function report() {
     const r = await api('reports?' + filters);
     const vendors = [...new Set(state.documents.filter(d => d.status !== 'Draft').map(d => d.vendor))].sort();
     const group = (title, data) => '<section class="panel"><h3>' + title + '</h3>' + basicTable(['Group', 'Documents', 'Net spend', 'Net VAT'], Object.entries(data).map(([k, v]) => [esc(k), v.count, rand(v.amount), rand(v.vat)])) + '</section>';
-    $('#view').innerHTML = '<div class="row"><h2>Financial reports</h2><div class="actions">' + btn('PDF ↓', 'export:pdf') + btn('Excel ↓', 'export:xlsx') + '</div></div><form class="panel filters" id="filters">' + field('From', 'from', filters.get('from'), 'date') + field('To', 'to', filters.get('to'), 'date') + select('Vendor', 'vendor', ['', ...vendors], filters.get('vendor')) + select('Status', 'status', ['', 'Pending', 'Approved', 'Rejected'], filters.get('status')) + field('Min amount (R)', 'min', filters.get('min'), 'number', 'min="0" step=".01"') + field('Max amount (R)', 'max', filters.get('max'), 'number', 'min="0" step=".01"') + '<button class="primary">Apply filters</button></form><div class="metrics">' + metric('NET SPEND', rand(r.amount)) + metric('NET VAT', rand(r.vat)) + metric('EXCLUDING VAT', rand(r.amount - r.vat)) + '</div>' + group('Spend by month', r.months) + group('Vendor analysis', r.vendors) + group('Approval status', r.statuses) + '<div class="panel"><div class="row"><h3>Gemini insights</h3>' + btn('Explain these figures', 'insight') + '</div><p class="tight" id="insight" aria-live="polite"></p></div>';
+    const filterForm = '<form class="panel filters" id="filters">' + field('From', 'from', filters.get('from'), 'date') + field('To', 'to', filters.get('to'), 'date') + select('Vendor', 'vendor', ['', ...vendors], filters.get('vendor')) + select('Status', 'status', ['', 'Pending', 'Approved', 'Rejected'], filters.get('status')) + field('Min amount (R)', 'min', filters.get('min'), 'number', 'min="0" step=".01"') + field('Max amount (R)', 'max', filters.get('max'), 'number', 'min="0" step=".01"') + '<button class="primary">Apply filters</button></form>';
+    const totals = '<div class="metrics">' + metric('NET SPEND', rand(r.amount)) + metric('NET VAT', rand(r.vat)) + metric('EXCLUDING VAT', rand(r.amount - r.vat)) + '</div>';
+    if (page === 'AI Insights') {
+        const action = r.rows.length
+            ? btn('Generate insights', 'insight', 'primary')
+            : '<p>No submitted documents match these filters.</p>';
+        $('#view').innerHTML = '<h2>AI Insights</h2>' + filterForm + totals +
+            '<section class="panel"><h3>Spending analysis</h3><p class="tight muted">Ask Gemini to explain trends and unusual spending in the filtered figures.</p><div class="tight">' +
+            action + '</div><p class="tight" id="insight" aria-live="polite"></p></section>';
+        return;
+    }
+    $('#view').innerHTML = '<div class="row"><h2>Financial reports</h2><div class="actions">' + btn('PDF ↓', 'export:pdf') + btn('Excel ↓', 'export:xlsx') + '</div></div>' + filterForm + totals +
+        group('Spend by month', r.months) + group('Vendor analysis', r.vendors) + group('Approval status', r.statuses);
 }
 async function admin() {
     const a = await api('admin');
@@ -167,9 +179,16 @@ document.addEventListener('click', async e => {
             filters = new URLSearchParams();
             page = 'Overview'
         }
-        if (act === 'insight') $('#insight').textContent = (await api('insights?' + filters, {
-            method: 'POST'
-        })).insight;
+        if (act === 'insight') {
+            const output = $('#insight');
+            output.textContent = 'Generating insights?';
+            try {
+                const result = await api('insights?' + filters, {method: 'POST'});
+                output.textContent = result.insight;
+            } catch (err) {
+                output.textContent = err.message;
+            }
+        }
         if (act === 'export') {
             const url = URL.createObjectURL(await api('export/' + id + '?' + filters, {}, true));
             const a = document.createElement('a');
