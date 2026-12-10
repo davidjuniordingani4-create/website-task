@@ -2,6 +2,7 @@
 
 import io
 import os
+from contextlib import closing
 import sys
 import tempfile
 from pathlib import Path
@@ -82,6 +83,7 @@ with tempfile.TemporaryDirectory() as folder:
             number,
         ):
             raise SystemExit("Extraction returned unexpected values for " + number)
+        assert d["vendor"] == "Example Print Studio" and d["date"] == "2026-12-01"
         body = dict(
             kind=d["kind"],
             vendor=d["vendor"],
@@ -94,11 +96,18 @@ with tempfile.TemporaryDirectory() as folder:
         assert (
             client.post(path + "/submit", headers=headers, json=body).status_code == 200
         )
+    letter = io.BytesIO()
+    canvas = Canvas(letter)
+    canvas.drawString(50, 750, "Team meeting agenda: introductions, project updates, next steps.")
+    canvas.save()
+    letter.seek(0)
+    unrelated = client.post("/api/docs", headers=headers, data={"file": (letter, "agenda.pdf")})
+    assert unrelated.status_code == 415, f"Agenda classification returned {unrelated.status_code}: {unrelated.json}"
     r = client.get("/api/reports", headers=headers).json
     assert (r["amount"], r["vat"]) == (92000, 12000)
     insights = client.post("/api/insights", headers=headers)
     assert insights.status_code == 200 and insights.json["insight"]
-    with connect() as db:
+    with closing(connect()) as db, db:
         for row in db.execute(
             "SELECT purpose,attempt,actual,input,output,success FROM usage"
         ):

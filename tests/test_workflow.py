@@ -310,7 +310,13 @@ def test_browser(setup, tmp_path):
 
         login("Viewer")
         for number in ("INV-1", "CN-1"):
+            if number == "CN-1":
+                page.set_viewport_size({"width": 375, "height": 812})
             page.get_by_role("button", name="Upload document").click()
+            picker = page.get_by_label("Source PDF", exact=True)
+            picker.set_input_files({"name":"letter.txt","mimeType":"text/plain","buffer":b"Hello"})
+            assert page.get_by_role("button", name="Extract document").is_disabled()
+            page.get_by_text("Choose a PDF invoice or credit note.", exact=True).wait_for()
             page.locator("input[type=file]").set_input_files(
                 {
                     "name": number + ".pdf",
@@ -319,9 +325,14 @@ def test_browser(setup, tmp_path):
                 }
             )
             page.get_by_role("button", name="Extract document").click()
+            page.get_by_role("heading", name="Review extracted fields").wait_for()
+            assert page.locator("iframe[title='Original PDF']").count() == 1
+            assert page.get_by_label("Document number").input_value() == number
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.get_by_role("button", name="Submit to Reviewer").click()
             page.get_by_text("Round 1", exact=False).first.wait_for()
             page.get_by_role("button", name="Overview", exact=True).click()
+        page.set_viewport_size({"width": 1280, "height": 850})
         logout()
         for role in ("Reviewer", "Manager", "Finance"):
             login(role)

@@ -1,4 +1,5 @@
 import os
+from contextlib import closing
 import secrets
 import sqlite3
 from pathlib import Path
@@ -21,7 +22,7 @@ def connect():
 
 
 def initialize():
-    with connect() as db:
+    with closing(connect()) as db, db:
         db.executescript("""
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, email TEXT UNIQUE, password TEXT, role TEXT);

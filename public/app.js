@@ -114,7 +114,45 @@ async function show(next = page) {
 }
 
 function upload() {
-    $('#modalbody').innerHTML = '<form id="upload"><div class="row"><h3>Upload document</h3>' + btn('Close', 'close', 'link') + '</div><p class="muted tight">Choose a ZAR invoice or credit note. You can correct the extracted fields before submission.</p><label class="uploadbox">Source PDF · up to 8 MB<input type="file" name="file" accept="application/pdf,.pdf" required></label><p id="progress" role="status"></p><button class="primary full">Extract document →</button></form>';
+    $('#modalbody').innerHTML = `
+        <form id="upload">
+            <div class="row"><h3 id="upload-title">Upload document</h3>${btn('Close', 'close', 'link')}</div>
+            <p class="muted tight">Choose a ZAR invoice or credit note. Gemini will extract the fields for you to review.</p>
+            <label class="uploadbox">
+                <span class="file-symbol" aria-hidden="true">PDF</span>
+                <span class="file-title">Choose a PDF or drop it here</span>
+                <small class="file-size">PDF document · Up to 8 MB</small>
+                <input aria-label="Source PDF" type="file" name="file" accept="application/pdf,.pdf" required>
+            </label>
+            <p id="progress" role="status"></p>
+            <button class="primary full" type="submit" disabled>Extract document <span aria-hidden="true">→</span></button>
+        </form>`;
+    $('#modal').setAttribute('aria-labelledby', 'upload-title');
+    const form = $('#upload');
+    const picker = form.elements.file;
+    const zone = form.querySelector('.uploadbox');
+    function selectFile() {
+        const file = picker.files[0];
+        let problem = '';
+        if (file && !file.name.toLowerCase().endsWith('.pdf')) problem = 'Choose a PDF invoice or credit note.';
+        else if (file && file.size > 8 * 1024 * 1024) problem = 'This file exceeds 8 MB. Choose a smaller PDF.';
+        zone.querySelector('.file-title').textContent = file ? file.name : 'Choose a PDF or drop it here';
+        zone.querySelector('.file-size').textContent = file ? Math.ceil(file.size / 1024) + ' KB · Click to replace' : 'PDF document · Up to 8 MB';
+        form.querySelector('[type=submit]').disabled = !file || !!problem;
+        form.querySelector('#progress').textContent = problem;
+        form.querySelector('#progress').className = problem ? 'danger' : '';
+    }
+    picker.addEventListener('change', selectFile);
+    zone.addEventListener('dragover', event => { event.preventDefault(); zone.classList.add('dragging') });
+    zone.addEventListener('dragleave', () => zone.classList.remove('dragging'));
+    zone.addEventListener('drop', event => {
+        event.preventDefault();
+        zone.classList.remove('dragging');
+        if (picker.disabled) return;
+        const files = event.dataTransfer.files;
+        if (files.length === 1) { picker.files = files; selectFile() }
+        else { form.querySelector('#progress').textContent = 'Choose one PDF at a time.' }
+    });
     $('#modal').showModal();
 }
 async function detail(id) {
@@ -132,7 +170,7 @@ async function detail(id) {
             ['Total', rand(d.amount)],
             ['VAT', rand(d.vat)]
         ]);
-    $('#view').innerHTML = btn('← Documents', 'page:Documents', 'link') + '<div class="row"><h2>' + esc(d.number || 'Review document') + '</h2>' + badge(d.status) + '</div><p class="tight">Next action · <b>' + esc(d.next) + '</b></p><div class="steps">' + ['Reviewer', 'Manager', 'Finance / Admin'].map((v, i) => '<span class="' + (d.stage === i + 1 ? 'current' : '') + '">' + (i + 1) + ' · ' + v + '</span>').join('') + '</div>' + (d.reason ? '<div class="danger"><b>Returned for correction</b><p>' + esc(d.reason) + '</p></div>' : '') + '<div class="pair"><section class="panel"><div class="row"><h3>Source document</h3><a href="' + objectURL + '" download="' + esc(d.filename) + '">Download PDF</a></div><iframe class="tight" title="Original PDF" src="' + objectURL + '"></iframe></section><section class="panel"><h3>Document details</h3>' + flags.map(f => '<div class="warning">' + esc(f) + '</div>').join('') + editor + '</section></div>' +
+    $('#view').innerHTML = btn('← Documents', 'page:Documents', 'link') + '<div class="row"><h2>' + esc(d.number || 'Review document') + '</h2>' + badge(d.status) + '</div><p class="tight">Next action · <b>' + esc(d.next) + '</b></p><div class="steps">' + ['Reviewer', 'Manager', 'Finance / Admin'].map((v, i) => '<span class="' + (d.stage === i + 1 ? 'current' : '') + '">' + (i + 1) + ' · ' + v + '</span>').join('') + '</div>' + (d.reason ? '<div class="danger"><b>Returned for correction</b><p>' + esc(d.reason) + '</p></div>' : '') + '<div class="pair"><section class="panel"><div class="row"><h3>Source document</h3><a href="' + objectURL + '" download="' + esc(d.filename) + '">Download PDF</a></div><iframe class="tight" title="Original PDF" src="' + objectURL + '"></iframe></section><section class="panel extraction-review"><h3>' + (d.canEdit ? 'Review extracted fields' : 'Document details') + '</h3>' + (d.canEdit ? '<p class="muted tight">Compare each field with the source PDF before submitting.</p>' : '') + flags.map(f => '<div class="warning">' + esc(f) + '</div>').join('') + editor + '</section></div>' +
         (d.canDecide ? '<form class="panel" id="decision"><h3>Stage ' + d.stage + ' decision</h3><label>Comment · required for rejection<textarea name="comment"></textarea></label><div class="actions"><button value="Approved" class="primary">Approve</button><button value="Rejected">Reject</button></div></form>' : '') + '<section class="panel"><h3>Approval history</h3>' + (d.history.map(e => '<div class="event"><b>' + esc(e.action) + '</b> · Round ' + e.round + ' · ' + (e.stage ? 'Stage ' + e.stage : 'Uploader') + '<p>' + esc(e.email) + ' · ' + esc(e.time) + ' UTC</p><p>' + esc(e.comment) + '</p></div>').join('') || '<p class="tight muted">History starts when you submit this document.</p>') + '</section>';
     $('#view').dataset.id = id;
     $('#view').dataset.revision = d.revision;
@@ -221,11 +259,19 @@ document.addEventListener('submit', async e => {
             await show('Overview')
         }
         if (form.id === 'upload') {
-            $('#progress').textContent = 'Reading the PDF with Gemini…';
+            const session = sessionStorage.token;
+            form.elements.file.disabled = true;
+            form.querySelector('#progress').className = 'reading';
+            form.querySelector('#progress').textContent = 'Reading the PDF with Gemini…';
             const d = await api('docs', {
                 method: 'POST',
                 body: data
             });
+            if (sessionStorage.token !== session) return;
+            if (!$('#modal').open || $('#upload') !== form) {
+                notice('Extraction complete. Your draft is in Documents.');
+                return;
+            }
             $('#modal').close();
             await sync();
             await detail(d.id)
@@ -256,7 +302,13 @@ document.addEventListener('submit', async e => {
             notice('Document updated.')
         }
     } catch (err) {
-        if (form.id === 'upload') $('#progress').textContent = err.message;
+        if (form.id === 'upload') {
+            form.elements.file.disabled = false;
+            const feedback = form.querySelector('#progress');
+            feedback.className = 'danger';
+            feedback.textContent = err.message;
+            if (!form.isConnected || !$('#modal').open) notice(err.message);
+        }
         else if (err.confirm) $('#possible').innerHTML = '<label class="check warning"><input name="acknowledge" type="checkbox" required>' + esc(err.message) + ' I checked the source.</label>';
         else notice(err.message)
     } finally {
