@@ -12,6 +12,9 @@ sys.path.insert(0, str(ROOT))
 from dotenv import load_dotenv
 import requests
 from reportlab.pdfgen.canvas import Canvas
+from reportlab.lib.utils import ImageReader
+from PIL import Image, ImageDraw, ImageFont
+from pypdf import PdfReader
 
 load_dotenv(ROOT / ".env")
 key = os.environ.get("GEMINI_API_KEY")
@@ -65,9 +68,19 @@ with tempfile.TemporaryDirectory() as folder:
             f"VAT (15%) ZAR {vat:.2f}",
             f"Total including VAT ZAR {total:.2f}",
         ]
-        for i, text in enumerate(lines):
-            page.drawString(50, 780 - 30 * i, text)
+        if kind == "Invoice":
+            scan = Image.new("L", (1200, 1600), 250)
+            pen = ImageDraw.Draw(scan)
+            font = ImageFont.load_default(size=36)
+            for i, text in enumerate(lines):
+                pen.text((75, 100 + i * 80), text, font=font, fill=22)
+            page.drawImage(ImageReader(scan), 0, 0, width=595, height=800)
+        else:
+            for i, text in enumerate(lines):
+                page.drawString(50, 780 - 30 * i, text)
         page.save()
+        if kind == "Invoice":
+            assert not PdfReader(pdf).pages[0].extract_text().strip()
         pdf.seek(0)
         result = client.post(
             "/api/docs", headers=headers, data={"file": (pdf, number + ".pdf")}

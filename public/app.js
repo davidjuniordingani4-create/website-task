@@ -45,6 +45,8 @@ async function api(path, options = {}, binary = false) {
 
 function signedOut() {
     sessionStorage.removeItem('token');
+    filters = new URLSearchParams();
+    page = 'Overview';
     state = null;
     $('#shell').hidden = true;
     $('#login').hidden = false;
@@ -96,6 +98,8 @@ async function sync() {
 }
 async function show(next = page) {
     page = next;
+    $('#notice').hidden = true;
+    window.scrollTo(0, 0);
     await sync();
     $('#crumb').textContent = page;
     if (objectURL) {
@@ -214,12 +218,10 @@ document.addEventListener('click', async e => {
                 method: 'POST'
             });
             signedOut();
-            filters = new URLSearchParams();
-            page = 'Overview'
         }
         if (act === 'insight') {
             const output = $('#insight');
-            output.textContent = 'Generating insights?';
+            output.textContent = 'Generating insights…';
             try {
                 const result = await api('insights?' + filters, {method: 'POST'});
                 output.textContent = result.insight;

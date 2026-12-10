@@ -40,7 +40,10 @@ def report():
         if value:
             if key in ("min", "max"):
                 try:
-                    value = int(Decimal(value) * 100)
+                    amount = Decimal(value)
+                    if not amount.is_finite() or not 0 <= amount <= 99999999999 or amount != amount.quantize(Decimal(".01")):
+                        raise ValueError()
+                    value = int(amount * 100)
                 except (ValueError, InvalidOperation, OverflowError):
                     abort(400, "Invalid amount filter.")
             sql += " AND " + predicate

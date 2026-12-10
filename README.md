@@ -74,7 +74,7 @@ Each provider attempt has an operation ID, document ID for extraction, purpose, 
 .\.venv\Scripts\python scripts/check_gemini.py
 ```
 
-For an installed Chrome binary, set `CHROME_PATH` to its full path instead of installing Chromium. Automated tests create isolated temporary databases, users and synthetic PDFs. They cover direct API permissions, logins, validation, duplicates, concurrent decisions, role changes, correction, resubmission, audit history, filters, exports, token accounting, process restart, and a browser workflow with mobile-width checks. The deterministic suite substitutes Gemini responses. The separate check requires a valid key, uses synthetic invoice and credit-note PDFs, performs real extractions and a real insight request, and prints reported model versions and usage.
+For an installed Chrome binary, set `CHROME_PATH` to its full path instead of installing Chromium. Automated tests create isolated temporary databases, users and synthetic PDFs. They cover direct API permissions, logins, validation, duplicates, concurrent decisions, role changes, correction, resubmission, audit history, filters, exports, token accounting, process restart, and a browser workflow with mobile-width checks. The deterministic suite substitutes Gemini responses. The separate check requires a valid key, uses an image-only invoice PDF, a text credit note, and an unrelated PDF, performs real extractions and a real insight request, and prints reported model versions and usage.
 
 ## Deployment
 

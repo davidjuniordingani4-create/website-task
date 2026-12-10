@@ -133,6 +133,7 @@ def test_lifecycle(setup):
     r = c.get("/api/reports", headers=h["Viewer"]).json
     assert (r["amount"], r["vat"]) == (92000, 12000)
     query = "?from=2026-12-01&to=2026-12-01&vendor=Studio&min=100&max=2000"
+    assert c.get("/api/reports?min=9999999999999999999", headers=h["Viewer"]).status_code == 400
     assert (
         c.get("/api/reports" + query + "&status=Approved", headers=h["Finance"]).json[
             "amount"
@@ -191,6 +192,22 @@ def test_all_roles_upload_and_submit(setup):
             ).status_code
             == 403
         )
+
+
+def test_session_and_empty_workspace(setup):
+    client, headers, users = setup
+    email, _ = users["Viewer"]
+    assert client.post("/api/login", json={"email":email,"password":"incorrect"}).status_code == 401
+    for path in ("workspace", "reports", "export/pdf", "export/xlsx", "admin"):
+        assert client.get("/api/" + path).status_code == 401
+    assert client.post("/api/insights", headers=headers["Viewer"]).status_code == 400
+    result = client.get("/api/reports", headers=headers["Viewer"]).json
+    assert result["amount"] == result["vat"] == 0 and not result["rows"]
+    admin = client.get("/api/workspace", headers=headers["Admin"]).json["user"]
+    change = {"role":"Finance", "id":admin["id"]}
+    assert client.post("/api/admin", headers=headers["Admin"], json=change).status_code == 400
+    assert client.post("/api/logout", headers=headers["Viewer"]).status_code == 200
+    assert client.get("/api/workspace", headers=headers["Viewer"]).status_code == 401
 
 
 def test_ai_usage_and_outage(setup, monkeypatch):
@@ -334,6 +351,23 @@ def test_browser(setup, tmp_path):
             page.get_by_role("button", name="Overview", exact=True).click()
         page.set_viewport_size({"width": 1280, "height": 850})
         logout()
+        login("Reviewer")
+        page.get_by_role("button", name="Inbox").click()
+        page.get_by_role("heading", name="Inbox", exact=True).wait_for()
+        page.get_by_role("button", name="INV-1", exact=True).click()
+        page.get_by_label("Comment", exact=False).fill("Please check the vendor name.")
+        page.get_by_role("button", name="Reject", exact=True).click()
+        page.get_by_text("Returned for correction").wait_for()
+        logout()
+        login("Viewer")
+        page.get_by_role("button", name="Inbox").click()
+        page.get_by_role("heading", name="Inbox", exact=True).wait_for()
+        page.get_by_role("button", name="INV-1", exact=True).click()
+        page.get_by_text("Please check the vendor name.", exact=True).first.wait_for()
+        page.get_by_label("Vendor", exact=True).fill("Studio Print")
+        page.get_by_role("button", name="Submit to Reviewer").click()
+        page.get_by_text("Round 2", exact=False).first.wait_for()
+        logout()
         for role in ("Reviewer", "Manager", "Finance"):
             login(role)
             page.get_by_role("button", name="INV-1", exact=True).first.click()
@@ -341,6 +375,29 @@ def test_browser(setup, tmp_path):
             page.get_by_text(users[role][0] + " ·", exact=False).last.wait_for()
             logout()
         login("Admin")
+        page.get_by_role("button", name="Admin", exact=True).click()
+        add_member = page.locator("#newuser")
+        add_member.get_by_label("Email", exact=True).fill("extra@folio.test")
+        add_member.get_by_label("Temporary password").fill("local-test-password")
+        add_member.get_by_role("button", name="Add member").click()
+        member = page.locator("form.member").filter(has_text="extra@folio.test")
+        member.get_by_label("Role").select_option("Manager")
+        member.get_by_role("button", name="Save role").click()
+        page.get_by_role("button", name="Documents", exact=True).click()
+        page.get_by_role("button", name="Admin", exact=True).click()
+        assert member.get_by_label("Role").input_value() == "Manager"
+        for width in (375, 768, 1440):
+            page.set_viewport_size({"width": width, "height": 850})
+            for nav, heading in (("Documents","Documents"),("Reports","Financial reports"),
+                                 ("AI Insights","AI Insights"),("Admin","Administration"),
+                                 ("Overview","Workspace overview")):
+                page.get_by_role("button", name=nav, exact=True).click()
+                page.get_by_role("heading", name=heading, exact=True).wait_for()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, nav)
+                if nav in ("Reports", "Overview"):
+                    assert page.locator(".metric strong").evaluate_all(
+                        "(items) => items.every(el => el.scrollWidth <= el.clientWidth + 1)"
+                    ), (width, nav, "total overlaps its card")
         page.get_by_role("button", name="Reports", exact=True).click()
         page.get_by_role("heading", name="Financial reports").wait_for()
         for name in ("Excel", "PDF"):

@@ -447,9 +447,15 @@ h3 {
 }
 
 .metric strong {
+    overflow-wrap: anywhere;
     display: block;
     margin-top: 8px;
     font: 36px Georgia, serif
+}
+
+@media (min-width:761px) and (max-width:1050px) {
+    .metrics { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) }
+    .metric strong { font-size: 29px }
 }
 
 .panel {
@@ -692,7 +698,7 @@ dialog::backdrop {
 
     nav {
         display: flex;
-        overflow: auto
+        flex-wrap: wrap
     }
 
     nav button {
