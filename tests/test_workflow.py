@@ -187,6 +187,39 @@ def test_lifecycle(setup):
     assert c.get(path + "/source", headers=h["Viewer"]).data == data
 
 
+@pytest.mark.parametrize("stage", [1, 2, 3])
+@pytest.mark.parametrize("action", ["Approved", "Rejected"])
+def test_admin_can_decide_at_each_stage(setup, stage, action):
+    client, headers, _ = setup
+    viewer = headers["Viewer"]
+    admin = headers["Admin"]
+    upload = client.post("/api/docs", headers=viewer,
+                         data={"file": (io.BytesIO(pdf("ADM-1")), "admin-test.pdf")})
+    path = "/api/docs/" + upload.json["id"]
+    fields = dict(kind="Invoice", revision=0, vendor="Studio", number="ADM-1",
+                  date="2026-12-01", amount=1150, vat=150)
+    assert client.post(path + "/submit", headers=viewer, json=fields).status_code == 200
+
+    def decide(role, revision, decision="Approved", comment=""):
+        return client.post(path + "/decision", headers=headers[role],
+                           json=dict(revision=revision, action=decision, comment=comment))
+
+    for revision, role in enumerate(["Reviewer", "Manager"][:stage - 1], 1):
+        assert decide(role, revision).status_code == 200
+    item = client.get("/api/workspace", headers=admin).json["documents"][0]
+    assert item["canDecide"] and "Admin" in item["next"]
+    if action == "Rejected":
+        assert decide("Admin", stage, action).status_code == 400
+    assert decide("Admin", stage, action, "Checked the PDF").status_code == 200
+    result = client.get(path, headers=admin).json
+    assert not result["canDecide"]
+    if action == "Approved" and stage < 3:
+        assert result["status"] == "Pending" and result["stage"] == stage + 1
+        assert decide("Admin", stage + 1).status_code == 403
+    else:
+        assert result["status"] == action
+
+
 def test_all_roles_upload_and_submit(setup):
     c, headers, _ = setup
     for role, h in headers.items():
@@ -456,7 +489,7 @@ def test_browser(setup, tmp_path):
             assert page.locator("iframe[title='Original PDF']").count() == 1
             assert page.get_by_label("Document number").input_value() == number
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.get_by_role("button", name="Submit to Reviewer").click()
+            page.get_by_role("button", name="Submit for approval").click()
             page.get_by_text("Round 1", exact=False).first.wait_for()
             page.get_by_role("button", name="Overview", exact=True).click()
         page.set_viewport_size({"width": 1280, "height": 850})
@@ -475,7 +508,7 @@ def test_browser(setup, tmp_path):
         page.get_by_role("button", name="INV-1", exact=True).click()
         page.get_by_text("Please check the vendor name.", exact=True).first.wait_for()
         page.get_by_label("Vendor", exact=True).fill("Studio Print")
-        page.get_by_role("button", name="Submit to Reviewer").click()
+        page.get_by_role("button", name="Submit for approval").click()
         page.get_by_text("Round 2", exact=False).first.wait_for()
         logout()
         for role in ("Reviewer", "Manager", "Finance"):
