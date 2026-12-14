@@ -31,7 +31,7 @@ def report():
     for key, predicate in (
         ("from", "date>=?"),
         ("to", "date<=?"),
-        ("vendor", "vendor=? COLLATE NOCASE"),
+        ("vendor", "lower(vendor)=lower(?)"),
         ("status", "status=?"),
         ("min", "amount>=?"),
         ("max", "amount<=?"),
