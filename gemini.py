@@ -30,8 +30,12 @@ def generate(purpose, prompt, doc=None, pdf=None, validate=None):
         os.getenv("GEMINI_MODEL") or PRIMARY,
         os.getenv("GEMINI_FALLBACK") or FALLBACK,
     ]
-    for attempt, model in enumerate(models, 1):
+    config = {"responseMimeType": "application/json"}
+    if purpose == "insights":
+        config["maxOutputTokens"] = 512
+    for attempt, model in enumerate(dict.fromkeys(models), 1):
         usage, actual, success, detail = {}, None, False, ""
+        response = None
         try:
             if not key:
                 raise ValueError("Missing API key")
@@ -40,14 +44,14 @@ def generate(purpose, prompt, doc=None, pdf=None, validate=None):
                 headers={"x-goog-api-key": key},
                 json={
                     "contents": [{"parts": parts}],
-                    "generationConfig": {"responseMimeType": "application/json"},
+                    "generationConfig": config,
                 },
                 timeout=(8, 50),
             )
-            payload = response.json()
-            usage = payload.get("usageMetadata", {})
-            actual = payload.get("modelVersion")
             response.raise_for_status()
+            payload = response.json()
+            usage = payload.get("usageMetadata") or {}
+            actual = payload.get("modelVersion")
             result = json.loads(
                 "".join(
                     p.get("text", "")
@@ -87,6 +91,9 @@ def generate(purpose, prompt, doc=None, pdf=None, validate=None):
                     ),
                 )
         if not key:
+            break
+        status = getattr(response, "status_code", 0)
+        if 400 <= status < 500 and status not in (404, 408, 429):
             break
     raise ServiceUnavailable(
         "Gemini is unavailable. Try again later or ask your administrator to check the API configuration."
