@@ -21,7 +21,7 @@ from storage import ROOT, ROLES, connect, initialize, lock_writes
 app = Flask(__name__, static_folder=str(ROOT / "public"), static_url_path="")
 LIMIT = 8 * 1024 * 1024
 app.config["MAX_CONTENT_LENGTH"] = LIMIT + 16384
-STAGES = {1: ("Reviewer",), 2: ("Manager",), 3: ("Finance", "Admin")}
+STAGES = {1: ("Reviewer", "Admin"), 2: ("Manager", "Admin"), 3: ("Finance", "Admin")}
 COLS = "id,owner,filename,kind,vendor,date,number,amount,vat,flags,status,stage,round,revision,reason,created"
 initialize()
 
