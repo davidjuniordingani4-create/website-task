@@ -22,6 +22,8 @@ if not key:
     raise SystemExit("Set GEMINI_API_KEY in .env to run the account checks.")
 
 with tempfile.TemporaryDirectory() as folder:
+    os.environ["DATABASE_URL"] = ""
+    os.environ["RENDER"] = ""
     os.environ["DATA_DIR"] = folder
     os.environ["HANDOFF_DIR"] = folder
     import app
