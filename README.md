@@ -1,6 +1,6 @@
 # Folio
 
-Folio is a ZAR invoice and credit-note workspace. An uploader checks Gemini's extraction against the original PDF. Reviewer, Manager and Finance normally decide the three stages in order. Admin can substitute at any one stage per document. The role inbox shows work awaiting the signed-in person.
+Folio is a ZAR invoice and credit-note workspace. An uploader checks Gemini's extraction against the original PDF. Reviewer, Manager and Finance normally decide the three stages in order. Admin can decide each stage in sequence, including all three on the same document. The role inbox shows work awaiting the signed-in person.
 
 ## Run locally
 
@@ -45,7 +45,7 @@ Every role can upload, review its own extraction, submit, correct its returned d
 | Finance | Decide stage 3 |
 | Admin | Approve or reject at any stage, add members, change roles |
 
-Uploaders cannot approve their own documents. An Admin can add another Reviewer or Manager when a document's uploader holds the only account for that stage. A person who already approved a different stage on the same document remains ineligible for a second stage after role changes or resubmission.
+Admin is exempt from separation of duties and may approve or reject even their own uploads. Other roles cannot decide on their own uploads or approve multiple stages of the same document, including after role changes or resubmission. Each decision records the signed-in user, stage, time and comment.
 
 ## Workflow
 
