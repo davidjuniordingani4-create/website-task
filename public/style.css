@@ -818,3 +818,47 @@ dialog::backdrop {
 @media(max-width:1040px) and (min-width:761px), (max-width:430px) {
     #submitdoc { grid-template-columns: 1fr }
 }
+
+
+.insight-charts, .findings {
+    display: grid;
+    gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    margin: 18px 0;
+    overflow-wrap: anywhere;
+}
+
+.insight-charts .panel { margin: 0; min-width: 0 }
+.insight-charts svg { display: block; width: 100%; margin: 14px auto }
+.chart-key > div, .vendor-bar > div:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 10px;
+    font-size: 14px;
+    padding: 4px 0;
+    font-variant-numeric: tabular-nums;
+}
+.chart-key i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 9px }
+.vendor-bar { margin-top: 14px }
+.track, .track div { height: 9px; border-radius: 6px; background: #ebf0eb }
+.track div { background: #14705c }
+.track .credit-bar { background: #b44842 }
+.approval-ring, .approval-ring > div {
+    display: grid;
+    place-content: center;
+    border-radius: 50%;
+    text-align: center;
+}
+.approval-ring { width: 140px; height: 140px; margin: 16px auto }
+.approval-ring > div { background: white; width: 108px; height: 108px; font-size: 13px }
+.approval-ring strong { font: 26px Georgia, serif }
+.analysis-summary p { white-space: pre-line; overflow-wrap: anywhere }
+.analysis-summary small { color: #46675f }
+.finding { padding: 18px; border-radius: 8px; border-left: 4px solid }
+.finding h3 { font-size: 17px; margin: 0 }
+.finding p { margin: 8px 0 0; font-size: 14px }
+.finding.info { background: #edf2f8; border-color: #45739c }
+.finding.watch { background: #fff4dd; border-color: #b67912 }
+.finding.risk { background: #ffefeb; border-color: #b44842 }
+.finding.ok { background: #e2f2e9; border-color: #14705c }
