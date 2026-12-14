@@ -16,7 +16,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import gemini
-from storage import ROOT, ROLES, connect, initialize
+from storage import ROOT, ROLES, connect, initialize, lock_writes
 
 app = Flask(__name__, static_folder=str(ROOT / "public"), static_url_path="")
 LIMIT = 8 * 1024 * 1024
@@ -36,7 +36,7 @@ def authenticate():
     token = request.headers.get("Authorization", "").removeprefix("Bearer ")
     g.token = hashlib.sha256(token.encode()).hexdigest()
     g.user = g.db.execute(
-        """SELECT u.id,email,role FROM users u JOIN sessions s ON s.user=u.id
+        """SELECT u.id,email,role FROM users u JOIN sessions s ON s."user"=u.id
                              WHERE token=? AND expires>?""",
         (g.token, time.time()),
     ).fetchone()
@@ -82,13 +82,12 @@ def login():
     body = request.get_json()
     email = str(body.get("email", "")).strip().lower()
     db = g.db
-    db.execute("CREATE TABLE IF NOT EXISTS failures(email TEXT, time INTEGER)")
     with db:
         db.execute("DELETE FROM failures WHERE time<?", (time.time() - 300,))
         if (
             db.execute(
-                "SELECT count(*) FROM failures WHERE email=?", (email,)
-            ).fetchone()[0]
+                "SELECT count(*) AS attempts FROM failures WHERE email=?", (email,)
+            ).fetchone()["attempts"]
             >= 12
         ):
             abort(429, "Too many attempts. Try again in five minutes.")
@@ -165,7 +164,7 @@ def workspace():
     docs = [
         present(r)
         for r in g.db.execute(
-            f"SELECT {COLS} FROM docs ORDER BY created DESC,rowid DESC"
+            f"SELECT {COLS} FROM docs ORDER BY created DESC,id DESC"
         )
         if visible(r)
     ]
@@ -186,7 +185,7 @@ def detail(doc):
 @app.get("/api/docs/<doc>/source")
 def source(doc):
     row = document(doc)
-    blob = g.db.execute("SELECT source FROM docs WHERE id=?", (doc,)).fetchone()[0]
+    blob = g.db.execute("SELECT source FROM docs WHERE id=?", (doc,)).fetchone()["source"]
     return send_file(
         io.BytesIO(blob), mimetype="application/pdf", download_name=row["filename"]
     )
@@ -268,7 +267,7 @@ def upload():
         if value is None or value == "":
             flags.append("Check missing " + label)
     with g.db:
-        g.db.execute("BEGIN IMMEDIATE")
+        lock_writes(g.db)
         identical()
         flags.extend(duplicates(doc, number, vendor, amount))
         g.db.execute(
@@ -300,7 +299,7 @@ def event(doc, cycle, stage, action, comment):
 
 
 def locked(doc, body):
-    g.db.execute("BEGIN IMMEDIATE")
+    lock_writes(g.db)
     g.user = g.db.execute(
         "SELECT id,email,role FROM users WHERE id=?", (g.user["id"],)
     ).fetchone()
@@ -396,6 +395,7 @@ def admin():
         if b.get("role") not in ROLES:
             abort(400, "Choose a valid role.")
         with g.db:
+            lock_writes(g.db)
             if b.get("id"):
                 if str(b["id"]) == str(g.user["id"]):
                     abort(400, "Another administrator must change your role.")
