@@ -1,6 +1,6 @@
 # Folio
 
-Folio is a ZAR invoice and credit-note workspace. An uploader checks Gemini's extraction against the original PDF. Reviewer, Manager, and Finance or Admin then make three recorded decisions. The role inbox shows work awaiting the signed-in person.
+Folio is a ZAR invoice and credit-note workspace. An uploader checks Gemini's extraction against the original PDF. Reviewer, Manager and Finance normally decide the three stages in order. Admin can substitute at any one stage per document. The role inbox shows work awaiting the signed-in person.
 
 ## Run locally
 
@@ -43,7 +43,7 @@ Every role can upload, review its own extraction, submit, correct its returned d
 | Reviewer | Decide stage 1 |
 | Manager | Decide stage 2 |
 | Finance | Decide stage 3 |
-| Admin | Decide stage 3, add members, change roles |
+| Admin | Approve or reject at any stage, add members, change roles |
 
 Uploaders cannot approve their own documents. An Admin can add another Reviewer or Manager when a document's uploader holds the only account for that stage. A person who already approved a different stage on the same document remains ineligible for a second stage after role changes or resubmission.
 
@@ -52,7 +52,7 @@ Uploaders cannot approve their own documents. An Admin can add another Reviewer 
 1. Upload a readable PDF up to 8 MiB. The server checks extension, signature, page parsing, file hash, then semantic document type using Gemini. Unrelated documents, unreadable sources, and service failures produce distinct messages.
 2. Compare the original with extracted fields. Check uncertain values and ensure that the source currency is ZAR. Correct type, number, vendor, date, gross amount, and VAT before submitting. Store positive magnitudes for invoices and credits.
 3. Identical bytes are blocked. The server checks normalized references across submitted documents and warns on matching vendor and gross amount. A possible match requires acknowledgement. Each check excludes the document being edited.
-4. Submission starts a new round at Reviewer. Each mutation takes a transaction-scoped PostgreSQL advisory lock or a local SQLite write lock and checks the document revision. A stale or competing decision must reload. The backend derives the next stage and records actor, timestamp (UTC), round, stage, action and comment.
+4. Submission starts a new round at stage 1 (Reviewer or Admin). Each mutation takes a transaction-scoped PostgreSQL advisory lock or a local SQLite write lock and checks the document revision. A stale or competing decision must reload. The backend derives the next stage and records actor, timestamp (UTC), round, stage, action and comment.
 5. Rejection requires a reason and immediately returns the document to its owner. Resubmission restarts stage 1 and preserves prior events. The in-app Inbox refreshes its count every 30 seconds while visible and updates after local actions.
 
 ## Reports and exports
