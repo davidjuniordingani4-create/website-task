@@ -134,6 +134,8 @@ def document(doc):
 def can_decide(row):
     if row["status"] != "Pending" or g.user["role"] not in STAGES.get(row["stage"], ()):
         return False
+    if g.user["role"] == "Admin":
+        return True
     if row["owner"] == g.user["id"]:
         return False
     prior = g.db.execute(
