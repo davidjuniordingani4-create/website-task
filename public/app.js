@@ -179,6 +179,101 @@ async function detail(id) {
     $('#view').dataset.id = id;
     $('#view').dataset.revision = d.revision;
 }
+function monthlyChart(months, change) {
+    const entries = Object.entries(months).sort(([a], [b]) => a.localeCompare(b)).slice(-12);
+    const points = entries.map(([month, row]) => {
+        const [year, index] = month.split('-').map(Number);
+        return { month, period: year * 12 + index, value: row.amount };
+    });
+    const values = points.map(point => point.value);
+    const low = Math.min(0, ...values);
+    const high = Math.max(0, ...values);
+    const span = points.at(-1).period - points[0].period;
+    const y = value => 102 - 90 * (value - low) / (high - low || 1);
+    let trend = 'One month recorded. Add another month to compare spend.';
+    if (points.length > 1) {
+        trend = change === null
+            ? 'Comparison needs consecutive months and positive prior spend.'
+            : (change > 0 ? '+' : '') + change + '% from ' + points.at(-2).month + ' to ' + points.at(-1).month;
+    }
+    let plot = '<line x1="6" x2="294" y1="' + y(0) + '" y2="' + y(0) + '" stroke="#becfc4"/>';
+    let previous;
+    for (const point of points) {
+        const x = span ? 8 + 284 * (point.period - points[0].period) / span : 150;
+        const top = y(point.value);
+        if (previous && point.period === previous.period + 1) {
+            plot += `<line x1="${previous.x}" y1="${previous.y}" x2="${x}" y2="${top}" stroke="#14705c" stroke-width="3"/>`;
+        }
+        plot += `<circle cx="${x}" cy="${top}" r="4" fill="#14705c"><title>${esc(point.month)} · ${rand(point.value)}</title></circle>`;
+        previous = {x, y: top, period: point.period};
+    }
+    return `<section class="panel"><h3>Monthly net spend</h3>
+        <p>${esc(trend)}</p>
+        <svg viewBox="0 0 300 112" role="img" aria-label="Net spend by month in the selected period">${plot}</svg>
+        <div class="chart-key">${points.map(p => `<div><span>${esc(p.month)}</span><b>${rand(p.value)}</b></div>`).join('')}</div>
+    </section>`;
+}
+
+function vendorChart(vendors) {
+    const top = Object.entries(vendors).sort((a, b) => b[1].amount - a[1].amount).slice(0, 5);
+    const scale = Math.max(1, ...top.map(([, row]) => Math.abs(row.amount)));
+    return '<section class="panel"><h3>Top vendors by net spend</h3>' +
+        top.map(([name, row]) => `<div class="vendor-bar">
+            <div><span>${esc(name)}</span><b>${rand(row.amount)}</b></div>
+            <div class="track"><div class="${row.amount < 0 ? 'credit-bar' : ''}" style="width:${100 * Math.abs(row.amount) / scale}%"></div></div>
+        </div>`).join('') + '</section>';
+}
+
+function approvalChart(report) {
+    const colors = {Approved: '#14705c', Pending: '#d69626', Rejected: '#b44842'};
+    let end = 0;
+    const stops = [];
+    const legend = Object.entries(colors).map(([label, color]) => {
+        const count = report.statuses[label]?.count || 0;
+        const start = end;
+        end += 100 * count / report.rows.length;
+        stops.push(`${color} ${start}% ${end}%`);
+        return `<div><span><i style="background:${color}"></i>${label}</span><b>${count}</b></div>`;
+    });
+    return `<section class="panel"><h3>Approval status</h3>
+        <div class="approval-ring" style="background:conic-gradient(${stops.join(',')})">
+            <div><strong>${report.analysis.approvalRate}%</strong> approved</div>
+        </div><div class="chart-key">${legend}</div></section>`;
+}
+
+function recommendations(report) {
+    const a = report.analysis;
+    const cards = [];
+    function add(level, title, message) {
+        cards.push(`<section class="finding ${level}"><h3>${esc(title)}</h3><p>${esc(message)}</p></section>`);
+    }
+    if (a.unusualCount) {
+        const examples = a.unusual.map(item => item.number + ' (' + rand(item.amount) + ')');
+        add('risk', 'Review high invoices · ' + a.unusualCount,
+            'Above 3× the median invoice. Check the source PDFs for ' + examples.join(', ') + '.');
+    } else if (a.invoiceCount >= 4 && a.baseline > 0) {
+        add('ok', 'Invoice size check', 'No invoices exceed three times the median of ' + rand(a.baseline) + '.');
+    } else {
+        add('info', 'Invoice size check', 'A comparison needs four invoices and a positive median.');
+    }
+    if (a.leader) {
+        add(a.share >= 75 ? 'watch' : 'info', 'Supplier concentration',
+            a.leader + ' accounts for ' + a.share + '% of gross invoiced spend in this selection. ' +
+            (a.share >= 75 ? 'Compare other periods before drawing conclusions.' : 'Review the vendor breakdown for changes.'));
+    }
+    if (a.credits) {
+        add('info', 'Credit notes', rand(a.credits) + (a.creditRate === null
+            ? ' in credits. Check the period for the matching invoices.'
+            : ' in credits offset ' + a.creditRate + '% of gross invoices. Match credits to the original invoices.'));
+    }
+    const pending = report.statuses.Pending?.count || 0;
+    const rejected = report.statuses.Rejected?.count || 0;
+    add(rejected ? 'risk' : pending ? 'watch' : 'ok', 'Approval progress',
+        a.approved + ' of ' + report.rows.length + ' selected documents approved. ' +
+        (rejected ? 'Check rejection reasons before resubmitting.' : pending ? 'Follow up with the next approver.' : 'No outstanding decisions in this selection.'));
+    return '<h3>Checks and recommendations</h3><div class="findings">' + cards.join('') + '</div>';
+}
+
 async function report() {
     const r = await api('reports?' + filters);
     const vendors = [...new Set(state.documents.filter(d => d.status !== 'Draft').map(d => d.vendor))].sort();
@@ -186,12 +281,24 @@ async function report() {
     const filterForm = '<form class="panel filters" id="filters">' + field('From', 'from', filters.get('from'), 'date') + field('To', 'to', filters.get('to'), 'date') + select('Vendor', 'vendor', ['', ...vendors], filters.get('vendor')) + select('Status', 'status', ['', 'Pending', 'Approved', 'Rejected'], filters.get('status')) + field('Min amount (R)', 'min', filters.get('min'), 'number', 'min="0" step=".01"') + field('Max amount (R)', 'max', filters.get('max'), 'number', 'min="0" step=".01"') + '<button class="primary">Apply filters</button></form>';
     const totals = '<div class="metrics">' + metric('NET SPEND', rand(r.amount)) + metric('NET VAT', rand(r.vat)) + metric('EXCLUDING VAT', rand(r.amount - r.vat)) + '</div>';
     if (page === 'AI Insights') {
-        const action = r.rows.length
-            ? btn('Generate insights', 'insight', 'primary')
-            : '<p>No submitted documents match these filters.</p>';
-        $('#view').innerHTML = '<h2>AI Insights</h2>' + filterForm + totals +
-            '<section class="panel"><h3>Spending analysis</h3><p class="tight muted">Ask Gemini to explain trends and unusual spending in the filtered figures.</p><div class="tight">' +
-            action + '</div><p class="tight" id="insight" aria-live="polite"></p></section>';
+        const view = $('#view');
+        if (!r.analysis) {
+            view.innerHTML = '<h2>AI Insights</h2>' + filterForm + totals +
+                '<p>Analysis is updating. Refresh this page shortly.</p>';
+            return;
+        }
+        view.innerHTML = '<h2>AI Insights</h2>' + filterForm + totals;
+        if (!r.rows.length) {
+            view.insertAdjacentHTML('beforeend', '<p>No submitted documents match these filters.</p>');
+            return;
+        }
+        view.insertAdjacentHTML('beforeend',
+            '<div class="insight-charts">' + monthlyChart(r.months, r.analysis.change) +
+            vendorChart(r.vendors) + approvalChart(r) + '</div>' +
+            '<section class="panel analysis-summary"><div class="row"><h3>Spending analysis</h3>' +
+            btn('Generate insights', 'insight', 'primary') + '</div>' +
+            '<p id="insight" aria-live="polite">Generate a short Gemini summary. Matching results reuse the saved analysis.</p>' +
+            '<small id="insight-source"></small></section>' + recommendations(r));
         return;
     }
     $('#view').innerHTML = '<div class="row"><h2>Financial reports</h2><div class="actions">' + btn('PDF ↓', 'export:pdf') + btn('Excel ↓', 'export:xlsx') + '</div></div>' + filterForm + totals +
@@ -221,10 +328,13 @@ document.addEventListener('click', async e => {
         }
         if (act === 'insight') {
             const output = $('#insight');
+            const source = $('#insight-source');
+            source.textContent = '';
             output.textContent = 'Generating insights…';
             try {
                 const result = await api('insights?' + filters, {method: 'POST'});
                 output.textContent = result.insight;
+                source.textContent = result.cached ? 'Saved analysis · No new AI request' : 'Generated by Gemini';
             } catch (err) {
                 output.textContent = err.message;
             }
