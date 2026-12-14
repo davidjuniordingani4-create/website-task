@@ -11,6 +11,8 @@ from pypdf import PdfReader
 from reportlab.pdfgen.canvas import Canvas
 
 # Set isolation before app initialization, including during test collection.
+os.environ["DATABASE_URL"] = ""
+os.environ["RENDER"] = ""
 sandbox = tempfile.TemporaryDirectory()
 os.environ["DATA_DIR"] = sandbox.name + "/db"
 os.environ["HANDOFF_DIR"] = sandbox.name + "/handoff"
@@ -47,12 +49,31 @@ def fake_extract(doc, data):
 def setup(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "db"))
     monkeypatch.setenv("HANDOFF_DIR", str(tmp_path / "users"))
+    url = os.getenv("FOLIO_TEST_POSTGRES")
+    if url:
+        import secrets
+        import psycopg
+
+        schema = "test_" + secrets.token_hex(8)
+        with psycopg.connect(url) as db:
+            db.execute(f"CREATE SCHEMA {schema}")
+        monkeypatch.setenv("DATABASE_URL", url)
+        monkeypatch.setenv("PGOPTIONS", f"-c search_path={schema}")
+        for role in service.ROLES:
+            monkeypatch.setenv(f"{role.upper()}_PASSWORD", secrets.token_urlsafe(18))
     service.initialize()
     monkeypatch.setattr(service.gemini, "extract", fake_extract)
     client = service.app.test_client()
     keys = {}
     logins = {}
-    for line in (tmp_path / "users" / "test-logins.txt").read_text().splitlines():
+    if url:
+        lines = [
+            f"{role} {role.lower()}@folio.test " + os.environ[f"{role.upper()}_PASSWORD"]
+            for role in service.ROLES
+        ]
+    else:
+        lines = (tmp_path / "users" / "test-logins.txt").read_text().splitlines()
+    for line in lines:
         role, email, password = line.split()
         logins[role] = (email, password)
         response = client.post("/api/login", json=dict(email=email, password=password))
