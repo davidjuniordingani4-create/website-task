@@ -279,6 +279,95 @@ def test_ai_usage_and_outage(setup, monkeypatch):
         gemini.generate("extraction", "PDF", "example")
 
 
+def test_insights_cache_and_calculations(setup, monkeypatch):
+    import gemini
+    client, headers, _ = setup
+    calls = []
+
+    def generate(purpose, prompt, validate):
+        calls.append(prompt)
+        result = {"insight": "Review the large invoice."}
+        validate(result)
+        return result
+
+    monkeypatch.setattr(gemini, "generate", generate)
+    with connect() as db:
+        for i, amount in enumerate([10000, 10000, 10000, 70000, 10000]):
+            db.execute(
+                """INSERT INTO docs(id,kind,vendor,date,number,amount,vat,status)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (str(i), "Credit note" if i == 4 else "Invoice", "Test vendor",
+                 "2025-12-15" if i < 3 else "2026-01-15", str(i), amount, 0,
+                 "Pending" if i == 4 else "Approved"),
+            )
+    stats = client.get("/api/reports", headers=headers["Viewer"]).json["analysis"]
+    assert stats["change"] == 100 and stats["creditRate"] == 10
+    assert stats["approvalRate"] == 80 and stats["share"] == 100
+    assert stats["unusual"] == [{"number": "3", "amount": 70000}]
+
+    def request_summary(role="Viewer", query=""):
+        return client.post("/api/insights" + query, headers=headers[role])
+
+    assert request_summary().json["cached"] is False
+    assert "R900.00" in calls[0] and "Test vendor" not in calls[0]
+    assert request_summary("Finance").json["cached"] is True
+    assert len(calls) == 1
+    assert request_summary(query="?status=Approved").json["cached"] is False
+    assert request_summary(query="?status=Rejected").status_code == 400
+    with connect() as db:
+        db.execute("UPDATE docs SET status='Approved' WHERE id='4'")
+    assert request_summary().json["cached"] is False
+    assert len(calls) == 3
+
+
+def test_insight_lease_and_recovery(setup, monkeypatch):
+    import gemini
+    from werkzeug.exceptions import ServiceUnavailable
+
+    client, headers, _ = setup
+    with connect() as db:
+        db.execute("""INSERT INTO docs(id,kind,vendor,date,number,amount,vat,status)
+                      VALUES('one','Invoice','Test','2026-01-01','1',100,0,'Pending')""")
+
+    calls = []
+    def generate(purpose, prompt, validate):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise ServiceUnavailable()
+        def simultaneous_request():
+            with service.app.test_client() as second:
+                return second.post("/api/insights", headers=headers["Finance"]).status_code
+
+        with ThreadPoolExecutor(1) as pool:
+            assert pool.submit(simultaneous_request).result(timeout=5) == 409
+        return {"insight": "Only one month recorded."}
+
+    monkeypatch.setattr(gemini, "generate", generate)
+    assert client.post("/api/insights", headers=headers["Viewer"]).status_code == 503
+    assert client.post("/api/insights", headers=headers["Viewer"]).status_code == 200
+    assert client.post("/api/insights", headers=headers["Finance"]).json["cached"]
+    assert len(calls) == 2
+
+
+def test_no_fallback_for_invalid_key(setup, monkeypatch):
+    import gemini
+    import requests
+    from werkzeug.exceptions import ServiceUnavailable
+
+    attempts = []
+    def forbidden(*args, **kwargs):
+        attempts.append(kwargs["json"]["generationConfig"])
+        response = requests.Response()
+        response.status_code = 403
+        return response
+
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic")
+    monkeypatch.setattr(requests, "post", forbidden)
+    with pytest.raises(ServiceUnavailable):
+        gemini.generate("insights", "Test")
+    assert len(attempts) == 1 and attempts[0]["maxOutputTokens"] == 512
+
+
 def test_backend_process_restart(setup):
     import socket
     import subprocess
@@ -415,6 +504,11 @@ def test_browser(setup, tmp_path):
                 page.get_by_role("button", name=nav, exact=True).click()
                 page.get_by_role("heading", name=heading, exact=True).wait_for()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, nav)
+                if nav == "AI Insights":
+                    assert page.locator(".insight-charts .panel").count() == 3
+                    assert page.locator(".approval-ring").is_visible()
+                    assert page.locator(".vendor-bar").count() > 0
+                    assert page.locator(".finding").count() >= 3
                 if nav in ("Reports", "Overview"):
                     assert page.locator(".metric strong").evaluate_all(
                         "(items) => items.every(el => el.scrollWidth <= el.clientWidth + 1)"
