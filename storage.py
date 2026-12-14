@@ -67,6 +67,8 @@ def initialize():
         binary = "BYTEA" if postgres else "BLOB"
         timestamp = "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::text" if postgres else "CURRENT_TIMESTAMP"
         schema = f"""
+        CREATE TABLE IF NOT EXISTS insight_cache(
+          digest TEXT PRIMARY KEY, owner TEXT NOT NULL, created BIGINT NOT NULL, body TEXT);
         CREATE TABLE IF NOT EXISTS failures(email TEXT, time BIGINT);
         CREATE TABLE IF NOT EXISTS users(id {primary} PRIMARY KEY, email TEXT UNIQUE, password TEXT, role TEXT);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, "user" INTEGER REFERENCES users, expires BIGINT);
