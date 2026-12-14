@@ -204,18 +204,18 @@ def test_admin_can_decide_at_each_stage(setup, stage, action):
         return client.post(path + "/decision", headers=headers[role],
                            json=dict(revision=revision, action=decision, comment=comment))
 
-    for revision, role in enumerate(["Reviewer", "Manager"][:stage - 1], 1):
-        assert decide(role, revision).status_code == 200
+    for revision in range(1, stage):
+        assert decide("Admin", revision).status_code == 200
     item = client.get("/api/workspace", headers=admin).json["documents"][0]
     assert item["canDecide"] and "Admin" in item["next"]
     if action == "Rejected":
         assert decide("Admin", stage, action).status_code == 400
     assert decide("Admin", stage, action, "Checked the PDF").status_code == 200
     result = client.get(path, headers=admin).json
-    assert not result["canDecide"]
+    assert result["canDecide"] == (action == "Approved" and stage < 3)
     if action == "Approved" and stage < 3:
         assert result["status"] == "Pending" and result["stage"] == stage + 1
-        assert decide("Admin", stage + 1).status_code == 403
+        assert decide("Admin", stage).status_code == 409
     else:
         assert result["status"] == action
 
@@ -244,7 +244,7 @@ def test_all_roles_upload_and_submit(setup):
                 headers=h,
                 json={"action": "Approved", "revision": 1},
             ).status_code
-            == 403
+            == (200 if role == "Admin" else 403)
         )
 
 
@@ -518,6 +518,14 @@ def test_browser(setup, tmp_path):
             page.get_by_text(users[role][0] + " ·", exact=False).last.wait_for()
             logout()
         login("Admin")
+        page.get_by_role("button", name="Documents", exact=True).click()
+        page.get_by_role("button", name="CN-1", exact=True).first.click()
+        for stage in (1, 2, 3):
+            page.get_by_role("heading", name=f"Stage {stage} decision").wait_for()
+            assert page.get_by_role("button", name="Reject", exact=True).is_enabled()
+            page.get_by_role("button", name="Approve", exact=True).click()
+        page.get_by_text("Complete", exact=True).wait_for()
+        assert page.locator(".event").filter(has_text="admin@folio.test").count() == 3
         page.get_by_role("button", name="Admin", exact=True).click()
         add_member = page.locator("#newuser")
         add_member.get_by_label("Email", exact=True).fill("extra@folio.test")
